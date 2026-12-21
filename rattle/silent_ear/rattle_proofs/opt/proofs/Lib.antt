@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-r, sqrt-canon
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use simd_op64, simd_sqrt64
+use Rattle.silent_ear_opt.crate.needs
+from Rattle.silent_ear_opt.specs use lane_f64
+from RattleIeee.Arithmetic use add, div, mul
+from RattleIeee.Float use binary64
+
+pub ruleset default_tactic = (with_elements, auto, lanes, add-canon-r, sqrt-canon)
+
+pub sq_acc_f64x4-returns {𝓁} : needs.sq_acc_f64x4-returns-goal {𝓁}
+sq_acc_f64x4-returns known l lt =
+    let hm = simd_op64 (mul binary64) known.args.v known.args.v known.mul-v2.result l known.mul-v2.ensures.value omega omega in
+    let ha = simd_op64 (add binary64) known.args.sum known.mul-v2.result known.add.result l known.add.ensures.value omega omega in
+    let hc = add-canon-r binary64 (lane_f64 known.args.sum l) (lane_f64 known.mul-v2.result l) in
+    grind_qf only (hm, ha, hc)
+
+pub rms_fin_f64x4-returns {𝓁} : needs.rms_fin_f64x4-returns-goal {𝓁}
+rms_fin_f64x4-returns known l lt =
+    let hd = simd_op64 (div binary64) known.args.sum known.args.denom known.div-q.result l known.div-q.ensures.value omega omega in
+    let hs = simd_sqrt64 known.div-q.result known.sqrt.result l known.sqrt.ensures.value omega in
+    let hc = sqrt-canon binary64 (lane_f64 known.div-q.result l) in
+    grind_qf only (hd, hs, hc)

@@ -1,0 +1,14 @@
+-- Algebraic (ℚ) specifications for `silent_ear` 8-channel vibration RMS & anomaly detector.
+
+from reals.Rational.Rat use ℚ, 𝟙, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌*◌ as ◌*ℚ◌
+
+abbrev pub sum_sq2_q : ℚ → ℚ → ℚ
+sum_sq2_q x y = x *ℚ x +ℚ y *ℚ y
+
+abbrev pub var2_num_q : ℚ → ℚ → ℚ
+var2_num_q x y =
+    let d = x -ℚ y in
+    d *ℚ d
+
+abbrev pub health_num_q : ℚ → ℚ → ℚ → ℚ
+health_num_q z thresh fatal = (fatal -ℚ thresh) -ℚ (z -ℚ thresh)

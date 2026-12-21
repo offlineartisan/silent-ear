@@ -1,0 +1,276 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved scalar baseline kernels for `silent-ear` v1.3.0 (8-channel vibration RMS & anomaly detector).
+
+use core::ops::{Add, Div, Mul, Sub};
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+
+const FATAL_LIMIT: f64 = 15.0;
+
+#[inline(always)]
+fn add64(a: f64, b: f64) -> f64 { a.add(b) }
+#[inline(always)]
+fn sub64(a: f64, b: f64) -> f64 { a.sub(b) }
+#[inline(always)]
+fn mul64(a: f64, b: f64) -> f64 { a.mul(b) }
+#[inline(always)]
+fn div64(a: f64, b: f64) -> f64 { a.div(b) }
+#[inline(always)]
+fn abs64(x: f64) -> f64 { f64::from_bits(x.to_bits() & 0x7fff_ffff_ffff_ffff_u64) }
+#[inline(always)]
+fn sqrt64(x: f64) -> f64 {
+    f64x2::from_array([x, 0.0_f64]).sqrt().to_array()[0]
+}
+#[inline(always)]
+fn usize_to_f64(x: usize) -> f64 {
+    u64x2::from_array([x as u64, 0]).cast::<f64>().to_array()[0]
+}
+
+pub fn rms_block_8ch_base(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let denom = usize_to_f64(frame_len);
+    let mut f: usize = 0;
+    while f < num_frames {
+        let fbase = f * frame_len * 8;
+        let mut s0: f64 = 0.0;
+        let mut s1: f64 = 0.0;
+        let mut s2: f64 = 0.0;
+        let mut s3: f64 = 0.0;
+        let mut s4: f64 = 0.0;
+        let mut s5: f64 = 0.0;
+        let mut s6: f64 = 0.0;
+        let mut s7: f64 = 0.0;
+        let mut s: usize = 0;
+        while s < frame_len {
+            let row = fbase + s * 8;
+            let v0 = frames[row];
+            let v1 = frames[row + 1];
+            let v2 = frames[row + 2];
+            let v3 = frames[row + 3];
+            let v4 = frames[row + 4];
+            let v5 = frames[row + 5];
+            let v6 = frames[row + 6];
+            let v7 = frames[row + 7];
+            s0 = add64(s0, mul64(v0, v0));
+            s1 = add64(s1, mul64(v1, v1));
+            s2 = add64(s2, mul64(v2, v2));
+            s3 = add64(s3, mul64(v3, v3));
+            s4 = add64(s4, mul64(v4, v4));
+            s5 = add64(s5, mul64(v5, v5));
+            s6 = add64(s6, mul64(v6, v6));
+            s7 = add64(s7, mul64(v7, v7));
+            s += 1;
+        }
+        let ob = f * 8;
+        out[ob] = sqrt64(div64(s0, denom));
+        out[ob + 1] = sqrt64(div64(s1, denom));
+        out[ob + 2] = sqrt64(div64(s2, denom));
+        out[ob + 3] = sqrt64(div64(s3, denom));
+        out[ob + 4] = sqrt64(div64(s4, denom));
+        out[ob + 5] = sqrt64(div64(s5, denom));
+        out[ob + 6] = sqrt64(div64(s6, denom));
+        out[ob + 7] = sqrt64(div64(s7, denom));
+        f += 1;
+    }
+}
+
+pub fn rms_scaled_block_8ch_base(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let denom = usize_to_f64(frame_len);
+    let mut f: usize = 0;
+    while f < num_frames {
+        let fbase = f * frame_len * 8;
+        let mut scales: [f64; 8] = [0.0; 8];
+        let mut ssq: [f64; 8] = [1.0; 8];
+        let mut s: usize = 0;
+        while s < frame_len {
+            let row = fbase + s * 8;
+            let mut c: usize = 0;
+            while c < 8 {
+                let a = abs64(frames[row + c]);
+                if a != 0.0 {
+                    if scales[c] < a {
+                        let r = div64(scales[c], a);
+                        ssq[c] = add64(1.0, mul64(ssq[c], mul64(r, r)));
+                        scales[c] = a;
+                    } else {
+                        let r = div64(a, scales[c]);
+                        ssq[c] = add64(ssq[c], mul64(r, r));
+                    }
+                }
+                c += 1;
+            }
+            s += 1;
+        }
+        let ob = f * 8;
+        let mut c: usize = 0;
+        while c < 8 {
+            out[ob + c] = if scales[c] == 0.0 {
+                0.0
+            } else {
+                mul64(scales[c], sqrt64(div64(ssq[c], denom)))
+            };
+            c += 1;
+        }
+        f += 1;
+    }
+}
+
+pub fn detector_train_8ch_base(
+    flat_data: &[f64],
+    num_samples: usize,
+    out_mean: &mut [f64],
+    out_std: &mut [f64],
+)
+    requires {
+        (1 ≤ num_samples)
+        × (num_samples * 8 ≤ length flat_data.now)
+        × (8 ≤ length out_mean.old)
+        × (8 ≤ length out_std.old)
+    }
+    ensures {
+        (length out_mean.new ≡ length out_mean.old)
+        × (length out_std.new ≡ length out_std.old)
+    }
+{
+    let denom = usize_to_f64(num_samples);
+    let mut m0: f64 = 0.0; let mut m1: f64 = 0.0; let mut m2: f64 = 0.0; let mut m3: f64 = 0.0;
+    let mut m4: f64 = 0.0; let mut m5: f64 = 0.0; let mut m6: f64 = 0.0; let mut m7: f64 = 0.0;
+    let mut s: usize = 0;
+    while s < num_samples {
+        let row = s * 8;
+        m0 = add64(m0, flat_data[row]);
+        m1 = add64(m1, flat_data[row + 1]);
+        m2 = add64(m2, flat_data[row + 2]);
+        m3 = add64(m3, flat_data[row + 3]);
+        m4 = add64(m4, flat_data[row + 4]);
+        m5 = add64(m5, flat_data[row + 5]);
+        m6 = add64(m6, flat_data[row + 6]);
+        m7 = add64(m7, flat_data[row + 7]);
+        s += 1;
+    }
+    m0 = div64(m0, denom); m1 = div64(m1, denom); m2 = div64(m2, denom); m3 = div64(m3, denom);
+    m4 = div64(m4, denom); m5 = div64(m5, denom); m6 = div64(m6, denom); m7 = div64(m7, denom);
+    out_mean[0] = m0; out_mean[1] = m1; out_mean[2] = m2; out_mean[3] = m3;
+    out_mean[4] = m4; out_mean[5] = m5; out_mean[6] = m6; out_mean[7] = m7;
+
+    let mut v0: f64 = 0.0; let mut v1: f64 = 0.0; let mut v2: f64 = 0.0; let mut v3: f64 = 0.0;
+    let mut v4: f64 = 0.0; let mut v5: f64 = 0.0; let mut v6: f64 = 0.0; let mut v7: f64 = 0.0;
+    let mut s: usize = 0;
+    while s < num_samples {
+        let row = s * 8;
+        let d0 = sub64(flat_data[row], m0); v0 = add64(v0, mul64(d0, d0));
+        let d1 = sub64(flat_data[row + 1], m1); v1 = add64(v1, mul64(d1, d1));
+        let d2 = sub64(flat_data[row + 2], m2); v2 = add64(v2, mul64(d2, d2));
+        let d3 = sub64(flat_data[row + 3], m3); v3 = add64(v3, mul64(d3, d3));
+        let d4 = sub64(flat_data[row + 4], m4); v4 = add64(v4, mul64(d4, d4));
+        let d5 = sub64(flat_data[row + 5], m5); v5 = add64(v5, mul64(d5, d5));
+        let d6 = sub64(flat_data[row + 6], m6); v6 = add64(v6, mul64(d6, d6));
+        let d7 = sub64(flat_data[row + 7], m7); v7 = add64(v7, mul64(d7, d7));
+        s += 1;
+    }
+    out_std[0] = sqrt64(div64(v0, denom)); out_std[1] = sqrt64(div64(v1, denom));
+    out_std[2] = sqrt64(div64(v2, denom)); out_std[3] = sqrt64(div64(v3, denom));
+    out_std[4] = sqrt64(div64(v4, denom)); out_std[5] = sqrt64(div64(v5, denom));
+    out_std[6] = sqrt64(div64(v6, denom)); out_std[7] = sqrt64(div64(v7, denom));
+}
+
+pub fn detector_infer_batch_8ch_base(
+    readings: &[f64],
+    num_frames: usize,
+    mean: &[f64],
+    std_dev: &[f64],
+    thresholds: &[f64],
+    out_health: &mut [f64],
+    out_anomalies: &mut [u8],
+)
+    requires {
+        (num_frames * 8 ≤ length readings.now)
+        × (8 ≤ length mean.now)
+        × (8 ≤ length std_dev.now)
+        × (num_frames ≤ length thresholds.now)
+        × (num_frames ≤ length out_health.old)
+        × (num_frames * 8 ≤ length out_anomalies.old)
+    }
+    ensures {
+        (length out_health.new ≡ length out_health.old)
+        × (length out_anomalies.new ≡ length out_anomalies.old)
+    }
+{
+    let mut idx: usize = 0;
+    while idx < num_frames {
+        let off = idx * 8;
+        let thresh = thresholds[idx];
+        let mut max_z: f64 = 0.0;
+        let mut c: usize = 0;
+        while c < 8 {
+            let val = readings[off + c];
+            let m = mean[c];
+            let sd = std_dev[c];
+            let limit = add64(m, mul64(sd, thresh));
+            out_anomalies[off + c] = if val > limit { 1u8 } else { 0u8 };
+            if sd != 0.0 {
+                let z = div64(abs64(sub64(val, m)), sd);
+                if z > max_z {
+                    max_z = z;
+                }
+            }
+            c += 1;
+        }
+        out_health[idx] = if max_z <= thresh {
+            1.0
+        } else if max_z >= FATAL_LIMIT {
+            0.0
+        } else {
+            sub64(1.0, div64(sub64(max_z, thresh), sub64(FATAL_LIMIT, thresh)))
+        };
+        idx += 1;
+    }
+}
+
+#[test]
+fn test_silent_ear_base()
+    panics_only_if { ⊤ }
+{
+    let frames: [f64; 16] = [3.0; 16];
+    let mut out: [f64; 8] = [0.0; 8];
+    rms_block_8ch_base(&frames, 1, 2, &mut out);
+    assert_eq!(out[0], 3.0);
+    rms_scaled_block_8ch_base(&frames, 1, 2, &mut out);
+    assert_eq!(out[0], 3.0);
+    let mut mean: [f64; 8] = [0.0; 8];
+    let mut sd: [f64; 8] = [0.0; 8];
+    detector_train_8ch_base(&frames, 2, &mut mean, &mut sd);
+    assert_eq!(mean[0], 3.0);
+    assert_eq!(sd[0], 0.0);
+    let th: [f64; 2] = [3.0, 3.0];
+    let mut health: [f64; 2] = [0.0; 2];
+    let mut anom: [u8; 16] = [0; 16];
+    detector_infer_batch_8ch_base(&frames, 2, &mean, &sd, &th, &mut health, &mut anom);
+    assert_eq!(health[0], 1.0);
+    assert_eq!(anom[0], 0u8);
+}

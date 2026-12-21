@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "silent_ear_opt",
+    deps = [
+        "//dsp_core",
+        "@rattle//library/std",
+    ],
+    visibility = ["//silent_ear:__subpackages__"],
+)
+
+rattle_test(
+    name = "silent_ear_opt_test",
+    size = "small",
+    crate = ":silent_ear_opt",
+)

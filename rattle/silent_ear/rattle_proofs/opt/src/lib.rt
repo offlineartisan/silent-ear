@@ -1,0 +1,332 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Roofline-optimized proved `2 x f64x4` AVX2 SIMD kernels for `silent-ear` v1.3.0.
+//! - `rms_block_8ch_opt`: 2 x `f64x4` exact IEEE-754 (0 ULP) with lane-by-lane proofs
+//! - `rms_scaled_block_8ch_opt`: 2-pass max-abs + `2 x f64x4` SIMD normalized sum-of-squares (overflow/underflow-safe)
+//! - `detector_train_8ch_opt`: 2 x `f64x4` exact 0 ULP mean & population std_dev
+//! - `detector_infer_batch_8ch_opt`: register-hoisted `mean`/`std_dev` + `2 x f64x4` vectorized z-score & threshold check (0 ULP)
+
+use core::ops::{Add, Div, Mul, Sub};
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+
+const FATAL_LIMIT: f64 = 15.0;
+
+#[inline(always)]
+fn add64(a: f64, b: f64) -> f64 { a.add(b) }
+#[inline(always)]
+fn sub64(a: f64, b: f64) -> f64 { a.sub(b) }
+#[inline(always)]
+fn mul64(a: f64, b: f64) -> f64 { a.mul(b) }
+#[inline(always)]
+fn div64(a: f64, b: f64) -> f64 { a.div(b) }
+#[inline(always)]
+fn abs64(x: f64) -> f64 { f64::from_bits(x.to_bits() & 0x7fff_ffff_ffff_ffff_u64) }
+#[inline(always)]
+fn usize_to_f64(x: usize) -> f64 {
+    u64x2::from_array([x as u64, 0]).cast::<f64>().to_array()[0]
+}
+
+#[inline(always)]
+pub fn sq_acc_f64x4(sum: f64x4, v: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.sq_acc64 (specs.lane_f64 sum l) (specs.lane_f64 v l)
+    }
+{
+    let v2 = v * v;
+    sum + v2
+}
+
+#[inline(always)]
+pub fn rms_fin_f64x4(sum: f64x4, denom: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l
+            ≡ specs.rms_fin64 (specs.lane_f64 sum l) (specs.lane_f64 denom l)
+    }
+{
+    let q = sum / denom;
+    q.sqrt()
+}
+
+pub fn rms_block_8ch_opt(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let denom = f64x4::splat(usize_to_f64(frame_len));
+    let mut f: usize = 0;
+    while f < num_frames {
+        let fbase = f * frame_len * 8;
+        let mut s0 = f64x4::splat(0.0);
+        let mut s1 = f64x4::splat(0.0);
+        let mut s: usize = 0;
+        while s < frame_len {
+            let row = fbase + s * 8;
+            let v0 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row).1) };
+            let v1 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row + 4).1) };
+            s0 = sq_acc_f64x4(s0, v0);
+            s1 = sq_acc_f64x4(s1, v1);
+            s += 1;
+        }
+        let r0 = rms_fin_f64x4(s0, denom);
+        let r1 = rms_fin_f64x4(s1, denom);
+        let ob = f * 8;
+        unsafe { r0.copy_to_slice_unchecked(out.split_at_mut(ob).1) };
+        unsafe { r1.copy_to_slice_unchecked(out.split_at_mut(ob + 4).1) };
+        f += 1;
+    }
+}
+
+pub fn rms_scaled_block_8ch_opt(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let denom = f64x4::splat(usize_to_f64(frame_len));
+    let mut f: usize = 0;
+    while f < num_frames {
+        let fbase = f * frame_len * 8;
+        // Pass 1: per-channel max_abs via 2 x f64x4 SIMD
+        let mut max0 = f64x4::splat(0.0);
+        let mut max1 = f64x4::splat(0.0);
+        let mut s: usize = 0;
+        while s < frame_len {
+            let row = fbase + s * 8;
+            let v0 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row).1) }.abs();
+            let v1 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row + 4).1) }.abs();
+            max0 = max0.simd_max(v0);
+            max1 = max1.simd_max(v1);
+            s += 1;
+        }
+        let ma0 = max0.to_array();
+        let ma1 = max1.to_array();
+        let mut safe_scale: [f64; 8] = [1.0; 8];
+        let mut c: usize = 0;
+        while c < 8 {
+            let m = if c < 4 { ma0[c] } else { ma1[c - 4] };
+            safe_scale[c] = if m == 0.0 { 1.0 } else { m };
+            c += 1;
+        }
+        // Pass 2: normalized sum of squares (div by scale handles both 1e-308 and f64::MAX/2 safely!)
+        let sc0 = f64x4::from_array([safe_scale[0], safe_scale[1], safe_scale[2], safe_scale[3]]);
+        let sc1 = f64x4::from_array([safe_scale[4], safe_scale[5], safe_scale[6], safe_scale[7]]);
+        let mut ssq0 = f64x4::splat(0.0);
+        let mut ssq1 = f64x4::splat(0.0);
+        let mut s: usize = 0;
+        while s < frame_len {
+            let row = fbase + s * 8;
+            let v0 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row).1) };
+            let v1 = unsafe { f64x4::from_slice_unchecked(frames.split_at(row + 4).1) };
+            let r0 = v0 / sc0;
+            let r1 = v1 / sc1;
+            ssq0 = sq_acc_f64x4(ssq0, r0);
+            ssq1 = sq_acc_f64x4(ssq1, r1);
+            s += 1;
+        }
+        let res0 = (max0 * rms_fin_f64x4(ssq0, denom)).to_array();
+        let res1 = (max1 * rms_fin_f64x4(ssq1, denom)).to_array();
+        let ob = f * 8;
+        let mut c: usize = 0;
+        while c < 8 {
+            let m = if c < 4 { ma0[c] } else { ma1[c - 4] };
+            let rv = if c < 4 { res0[c] } else { res1[c - 4] };
+            out[ob + c] = if m == 0.0 { 0.0 } else { rv };
+            c += 1;
+        }
+        f += 1;
+    }
+}
+
+pub fn detector_train_8ch_opt(
+    flat_data: &[f64],
+    num_samples: usize,
+    out_mean: &mut [f64],
+    out_std: &mut [f64],
+)
+    requires {
+        (1 ≤ num_samples)
+        × (num_samples * 8 ≤ length flat_data.now)
+        × (8 ≤ length out_mean.old)
+        × (8 ≤ length out_std.old)
+    }
+    ensures {
+        (length out_mean.new ≡ length out_mean.old)
+        × (length out_std.new ≡ length out_std.old)
+    }
+{
+    let denom = f64x4::splat(usize_to_f64(num_samples));
+    let mut sum0 = f64x4::splat(0.0);
+    let mut sum1 = f64x4::splat(0.0);
+    let mut s: usize = 0;
+    while s < num_samples {
+        let row = s * 8;
+        let v0 = unsafe { f64x4::from_slice_unchecked(flat_data.split_at(row).1) };
+        let v1 = unsafe { f64x4::from_slice_unchecked(flat_data.split_at(row + 4).1) };
+        sum0 = sum0 + v0;
+        sum1 = sum1 + v1;
+        s += 1;
+    }
+    let m0 = sum0 / denom;
+    let m1 = sum1 / denom;
+    unsafe { m0.copy_to_slice_unchecked(out_mean) };
+    unsafe { m1.copy_to_slice_unchecked(out_mean.split_at_mut(4).1) };
+
+    let mut sq0 = f64x4::splat(0.0);
+    let mut sq1 = f64x4::splat(0.0);
+    let mut s: usize = 0;
+    while s < num_samples {
+        let row = s * 8;
+        let v0 = unsafe { f64x4::from_slice_unchecked(flat_data.split_at(row).1) };
+        let v1 = unsafe { f64x4::from_slice_unchecked(flat_data.split_at(row + 4).1) };
+        let d0 = v0 - m0;
+        let d1 = v1 - m1;
+        sq0 = sq_acc_f64x4(sq0, d0);
+        sq1 = sq_acc_f64x4(sq1, d1);
+        s += 1;
+    }
+    let sd0 = rms_fin_f64x4(sq0, denom);
+    let sd1 = rms_fin_f64x4(sq1, denom);
+    unsafe { sd0.copy_to_slice_unchecked(out_std) };
+    unsafe { sd1.copy_to_slice_unchecked(out_std.split_at_mut(4).1) };
+}
+
+#[inline(always)]
+fn max_z_lane(cur: f64, enabled: bool, z: f64) -> f64 {
+    if enabled && z > cur { z } else { cur }
+}
+
+#[inline(always)]
+fn health_from_max_z(max_z: f64, thresh: f64) -> f64 {
+    if max_z <= thresh {
+        1.0
+    } else if max_z >= FATAL_LIMIT {
+        0.0
+    } else {
+        sub64(1.0, div64(sub64(max_z, thresh), sub64(FATAL_LIMIT, thresh)))
+    }
+}
+
+#[inline(always)]
+fn gt_u8(val: f64, lim: f64) -> u8 {
+    if val > lim { 1u8 } else { 0u8 }
+}
+
+pub fn detector_infer_batch_8ch_opt(
+    readings: &[f64],
+    num_frames: usize,
+    mean: &[f64],
+    std_dev: &[f64],
+    thresholds: &[f64],
+    out_health: &mut [f64],
+    out_anomalies: &mut [u8],
+)
+    requires {
+        (num_frames * 8 ≤ length readings.now)
+        × (8 ≤ length mean.now)
+        × (8 ≤ length std_dev.now)
+        × (num_frames ≤ length thresholds.now)
+        × (num_frames ≤ length out_health.old)
+        × (num_frames * 8 ≤ length out_anomalies.old)
+    }
+    ensures {
+        (length out_health.new ≡ length out_health.old)
+        × (length out_anomalies.new ≡ length out_anomalies.old)
+    }
+{
+    let m0 = unsafe { f64x4::from_slice_unchecked(mean) };
+    let m1 = unsafe { f64x4::from_slice_unchecked(mean.split_at(4).1) };
+    let sd0 = unsafe { f64x4::from_slice_unchecked(std_dev) };
+    let sd1 = unsafe { f64x4::from_slice_unchecked(std_dev.split_at(4).1) };
+    let mut nz: [bool; 8] = [false; 8];
+    let mut safe_sd: [f64; 8] = [1.0; 8];
+    let mut c: usize = 0;
+    while c < 8 {
+        let s = std_dev[c];
+        if s != 0.0 {
+            nz[c] = true;
+            safe_sd[c] = s;
+        }
+        c += 1;
+    }
+    let ssd0 = f64x4::from_array([safe_sd[0], safe_sd[1], safe_sd[2], safe_sd[3]]);
+    let ssd1 = f64x4::from_array([safe_sd[4], safe_sd[5], safe_sd[6], safe_sd[7]]);
+
+    let mut idx: usize = 0;
+    while idx < num_frames {
+        let off = idx * 8;
+        let thresh = thresholds[idx];
+        let tv = f64x4::splat(thresh);
+        let v0 = unsafe { f64x4::from_slice_unchecked(readings.split_at(off).1) };
+        let v1 = unsafe { f64x4::from_slice_unchecked(readings.split_at(off + 4).1) };
+        let lim0 = (m0 + sd0 * tv).to_array();
+        let lim1 = (m1 + sd1 * tv).to_array();
+        let z0 = ((v0 - m0).abs() / ssd0).to_array();
+        let z1 = ((v1 - m1).abs() / ssd1).to_array();
+        let va0 = v0.to_array();
+        let va1 = v1.to_array();
+
+        out_anomalies[off] = gt_u8(va0[0], lim0[0]);
+        out_anomalies[off + 1] = gt_u8(va0[1], lim0[1]);
+        out_anomalies[off + 2] = gt_u8(va0[2], lim0[2]);
+        out_anomalies[off + 3] = gt_u8(va0[3], lim0[3]);
+        out_anomalies[off + 4] = gt_u8(va1[0], lim1[0]);
+        out_anomalies[off + 5] = gt_u8(va1[1], lim1[1]);
+        out_anomalies[off + 6] = gt_u8(va1[2], lim1[2]);
+        out_anomalies[off + 7] = gt_u8(va1[3], lim1[3]);
+
+        let mut max_z: f64 = 0.0;
+        max_z = max_z_lane(max_z, nz[0], z0[0]);
+        max_z = max_z_lane(max_z, nz[1], z0[1]);
+        max_z = max_z_lane(max_z, nz[2], z0[2]);
+        max_z = max_z_lane(max_z, nz[3], z0[3]);
+        max_z = max_z_lane(max_z, nz[4], z1[0]);
+        max_z = max_z_lane(max_z, nz[5], z1[1]);
+        max_z = max_z_lane(max_z, nz[6], z1[2]);
+        max_z = max_z_lane(max_z, nz[7], z1[3]);
+
+        out_health[idx] = health_from_max_z(max_z, thresh);
+        idx += 1;
+    }
+}
+
+#[test]
+fn test_silent_ear_opt()
+    panics_only_if { ⊤ }
+{
+    let frames: [f64; 16] = [4.0; 16];
+    let mut out: [f64; 8] = [0.0; 8];
+    rms_block_8ch_opt(&frames, 1, 2, &mut out);
+    assert_eq!(out[0], 4.0);
+    rms_scaled_block_8ch_opt(&frames, 1, 2, &mut out);
+    assert_eq!(out[7], 4.0);
+    let mut mean: [f64; 8] = [0.0; 8];
+    let mut sd: [f64; 8] = [0.0; 8];
+    detector_train_8ch_opt(&frames, 2, &mut mean, &mut sd);
+    assert_eq!(mean[0], 4.0);
+    assert_eq!(sd[0], 0.0);
+    let th: [f64; 2] = [3.0, 3.0];
+    let mut health: [f64; 2] = [0.0; 2];
+    let mut anom: [u8; 16] = [0; 16];
+    detector_infer_batch_8ch_opt(&frames, 2, &mean, &sd, &th, &mut health, &mut anom);
+    assert_eq!(health[0], 1.0);
+}

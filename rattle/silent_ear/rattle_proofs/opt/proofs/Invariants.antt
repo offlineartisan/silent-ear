@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.silent_ear_opt.crate.given use
+    detector_infer_batch_8ch_opt-given, detector_train_8ch_opt-given,
+    rms_block_8ch_opt-given, rms_scaled_block_8ch_opt-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub rms_block_8ch_opt {𝓁} : rms_block_8ch_opt-given {𝓁, _}
+rms_block_8ch_opt = record {
+  loop-f = λ now. (now.f ≤ now.num_frames) × (length now.out.old ≡ length now.args.out.old);
+  loop-f-measure = λ now. now.num_frames - now.f;
+  loop-s = λ now. (now.s ≤ now.frame_len) × (length now.out.old ≡ length now.args.out.old);
+  loop-s-measure = λ now. now.frame_len - now.s;
+}
+
+abbrev pub rms_scaled_block_8ch_opt {𝓁} : rms_scaled_block_8ch_opt-given {𝓁, _}
+rms_scaled_block_8ch_opt = record {
+  loop-f = λ now. (now.f ≤ now.num_frames) × (length now.out.old ≡ length now.args.out.old);
+  loop-f-measure = λ now. now.num_frames - now.f;
+  loop-s = λ now. (now.s ≤ now.frame_len) × (length now.out.old ≡ length now.args.out.old);
+  loop-s-measure = λ now. now.frame_len - now.s;
+  loop-s-2 = λ now. (now.s ≤ now.frame_len) × (length now.out.old ≡ length now.args.out.old);
+  loop-s-2-measure = λ now. now.frame_len - now.s;
+  loop-c = λ now. (now.c ≤ 8) × (length now.out.old ≡ length now.args.out.old);
+  loop-c-measure = λ now. 8 - now.c;
+  loop-c-2 = λ now. (now.c ≤ 8) × (length now.out.old ≡ length now.args.out.old);
+  loop-c-2-measure = λ now. 8 - now.c;
+}
+
+abbrev pub detector_train_8ch_opt {𝓁} : detector_train_8ch_opt-given {𝓁, _}
+detector_train_8ch_opt = record {
+  loop-s = λ now. (now.s ≤ now.num_samples) × (length now.out_mean.old ≡ length now.args.out_mean.old) × (length now.out_std.old ≡ length now.args.out_std.old);
+  loop-s-measure = λ now. now.num_samples - now.s;
+  loop-s-2 = λ now. (now.s ≤ now.num_samples) × (length now.out_mean.old ≡ length now.args.out_mean.old) × (length now.out_std.old ≡ length now.args.out_std.old);
+  loop-s-2-measure = λ now. now.num_samples - now.s;
+}
+
+abbrev pub detector_infer_batch_8ch_opt {𝓁} : detector_infer_batch_8ch_opt-given {𝓁, _}
+detector_infer_batch_8ch_opt = record {
+  loop-idx = λ now. (now.idx ≤ now.num_frames) × (length now.out_health.old ≡ length now.args.out_health.old) × (length now.out_anomalies.old ≡ length now.args.out_anomalies.old);
+  loop-idx-measure = λ now. now.num_frames - now.idx;
+  loop-c = λ now. (now.c ≤ 8) × (length now.out_health.old ≡ length now.args.out_health.old) × (length now.out_anomalies.old ≡ length now.args.out_anomalies.old);
+  loop-c-measure = λ now. 8 - now.c;
+}

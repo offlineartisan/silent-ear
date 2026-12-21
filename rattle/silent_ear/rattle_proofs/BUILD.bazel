@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "silent_ear_bridge",
+    deps = [
+        "//silent_ear/base:silent_ear_base",
+        "//silent_ear/opt:silent_ear_opt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(name = "exports", crate = ":silent_ear_bridge")
+
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+
+rattle_join(
+    name = "libsilent_ear_rattle.so",
+    crate = ":silent_ear_bridge",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

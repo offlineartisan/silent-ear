@@ -1,0 +1,11 @@
+-- Exact IEEE-754 binary64 SIMD specifications for optimized `silent_ear` kernels.
+
+pub from Rattle.dsp_core.specs use clane_f64, lane_f64
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+pub from RattleIeee.Float use Float, Format, binary64, canonical_nan, canonicalize
+
+abbrev pub sq_acc64 : Float → Float → Float
+sq_acc64 sum v = add binary64 sum (mul binary64 v v)
+
+abbrev pub rms_fin64 : Float → Float → Float
+rms_fin64 sum denom = sqrt binary64 (div binary64 sum denom)

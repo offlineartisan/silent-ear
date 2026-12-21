@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+APP="$ROOT/dsp_flow/silent_ear/gedk_app"
+PROTO="$ROOT/prototypes"
+
+echo "[1/5] Zero-axiom check on prototypes/silent_ear/ and prototypes/dsp_core/"
+if grep -rnE '^\s*(pub\s+)?(axiom|postulate)\b|\b(sorry|admit|unproved)\b|proved\s*=\s*False' "$PROTO/silent_ear/" "$PROTO/dsp_core/"; then
+    echo "FAIL: axiom/sorry/unproved found in prototypes/silent_ear/ or prototypes/dsp_core/" >&2
+    exit 1
+fi
+echo "OK: ZERO_AXIOMS_CONFIRMED"
+
+echo "[2/5] Bazel proofs + tests (nocache) + shared library"
+(
+    cd "$PROTO"
+    bazel test //silent_ear/... //dsp_core/... --nocache_test_results
+    bazel build //silent_ear:silent_ear_bridge //silent_ear:libsilent_ear_rattle.so
+)
+
+echo "[3/5] Cargo fmt check"
+(cd "$APP" && cargo fmt --check)
+
+echo "[4/5] Default zero-Rattle pure-Rust tests (--offline --release)"
+(cd "$APP" && cargo test --offline --release)
+
+echo "[5/5] Rattle-enabled tests across all 4 SILENT_EAR_RATTLE selectors"
+for sel in rust base opt all; do
+    echo "  -> SILENT_EAR_RATTLE=$sel"
+    (cd "$APP" && SILENT_EAR_RATTLE="$sel" cargo test --offline --release --features rattle --quiet)
+done
+
+echo "ALL SILENT_EAR CHECKS PASSED"

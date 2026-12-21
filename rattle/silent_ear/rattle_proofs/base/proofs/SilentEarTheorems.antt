@@ -1,0 +1,37 @@
+-- 0-axiom Algebraic RMS, Variance & Health-Score Theorems over ℚ for `silent_ear`.
+
+from Rattle.silent_ear_base.specs use health_num_q, sum_sq2_q, var2_num_q
+from RattleFloats.Solve.Rat use alike, atom, ring
+from reals.Rational.Rat use ℚ, 𝟘, 𝟙, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌, ◌*◌ as ◌*ℚ◌
+from std.Path use ◌≡◌
+
+-- 1. RMS squared scaling homogeneity: (k*x)^2 + (k*y)^2 = k^2 * (x^2 + y^2).
+pub rms_sq_scale_homog_q : (k x y : ℚ)
+    → sum_sq2_q (k *ℚ x) (k *ℚ y) ≡ (k *ℚ k) *ℚ sum_sq2_q x y
+rms_sq_scale_homog_q k x y = ring (reify atom) unfold alike in tt
+
+-- 2. Scaled RMS algebraic identity: s^2 * (u^2 + v^2) = (s*u)^2 + (s*v)^2.
+pub scaled_rms_equiv_q : (s u v : ℚ)
+    → (s *ℚ s) *ℚ sum_sq2_q u v ≡ sum_sq2_q (s *ℚ u) (s *ℚ v)
+scaled_rms_equiv_q s u v = ring (reify atom) unfold alike in tt
+
+-- 3. Variance shift invariance: ((x + c) - (y + c))^2 = (x - y)^2.
+pub var_shift_invariance_q : (x y c : ℚ)
+    → var2_num_q (x +ℚ c) (y +ℚ c) ≡ var2_num_q x y
+var_shift_invariance_q x y c = ring (reify atom) unfold alike in tt
+
+-- 4. Variance scaling homogeneity: (k*x - k*y)^2 = k^2 * (x - y)^2.
+pub var_scale_homog_q : (k x y : ℚ)
+    → var2_num_q (k *ℚ x) (k *ℚ y) ≡ (k *ℚ k) *ℚ var2_num_q x y
+var_scale_homog_q k x y = ring (reify atom) unfold alike in tt
+
+-- 5. Health score piecewise-linear boundary identities:
+--    At z = thresh, numerator = fatal - thresh (score = 1).
+pub health_at_threshold_q : (thresh fatal : ℚ)
+    → health_num_q thresh thresh fatal ≡ fatal -ℚ thresh
+health_at_threshold_q thresh fatal = ring (reify atom) unfold alike in tt
+
+--    At z = fatal, numerator = 0 (score = 0).
+pub health_at_fatal_q : (thresh fatal : ℚ)
+    → health_num_q fatal thresh fatal ≡ 𝟘
+health_at_fatal_q thresh fatal = ring (reify atom) unfold alike in tt

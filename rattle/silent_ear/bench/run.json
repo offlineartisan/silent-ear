@@ -1,0 +1,54 @@
+{
+  "slug": "silent_ear",
+  "timestamp_utc": "2026-12-21T14:32:22Z",
+  "pinned_cpu": 0,
+  "rounds": 15,
+  "seed": 20261221,
+  "configs": [
+    "gedk-rust-orig",
+    "gedk-rattle-opt",
+    "gedk-rust-backport"
+  ],
+  "summary": {
+    "rms_block_8ch_naive": {
+      "orig_us": 52.45,
+      "rattle_opt_us": 41.92,
+      "backport_us": 52.4,
+      "rattle_speedup": 1.251,
+      "backport_speedup": 1.001,
+      "capture_pct": 0.47
+    },
+    "rms_block_8ch_scaled": {
+      "orig_us": 515.4,
+      "rattle_opt_us": 197.24,
+      "backport_us": 325.0,
+      "rattle_speedup": 2.613,
+      "backport_speedup": 1.586,
+      "capture_pct": 59.84
+    },
+    "detector_train_500": {
+      "orig_us": 2.46,
+      "rattle_opt_us": 0.65,
+      "backport_us": 2.49,
+      "rattle_speedup": 3.785,
+      "backport_speedup": 0.988,
+      "capture_pct": -1.66
+    },
+    "detector_infer_65536": {
+      "orig_us": 1007.26,
+      "rattle_opt_us": 499.78,
+      "backport_us": 365.4,
+      "rattle_speedup": 2.015,
+      "backport_speedup": 2.757,
+      "capture_pct": 126.48
+    },
+    "e2e_rms_plus_detector": {
+      "orig_us": 56.3,
+      "rattle_opt_us": 44.85,
+      "backport_us": 54.18,
+      "rattle_speedup": 1.255,
+      "backport_speedup": 1.039,
+      "capture_pct": 18.52
+    }
+  }
+}

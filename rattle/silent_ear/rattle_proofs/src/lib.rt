@@ -1,0 +1,182 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for proved `silent_ear` baseline and AVX2 SIMD kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_rms_block_8ch_base(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    silent_ear_base::rms_block_8ch_base(frames, num_frames, frame_len, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_rms_scaled_block_8ch_base(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    silent_ear_base::rms_scaled_block_8ch_base(frames, num_frames, frame_len, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_detector_train_8ch_base(
+    flat_data: &[f64],
+    num_samples: usize,
+    out_mean: &mut [f64],
+    out_std: &mut [f64],
+)
+    requires {
+        (1 ≤ num_samples)
+        × (num_samples * 8 ≤ length flat_data.now)
+        × (8 ≤ length out_mean.old)
+        × (8 ≤ length out_std.old)
+    }
+    ensures {
+        (length out_mean.new ≡ length out_mean.old)
+        × (length out_std.new ≡ length out_std.old)
+    }
+{
+    silent_ear_base::detector_train_8ch_base(flat_data, num_samples, out_mean, out_std);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_detector_infer_batch_8ch_base(
+    readings: &[f64],
+    num_frames: usize,
+    mean: &[f64],
+    std_dev: &[f64],
+    thresholds: &[f64],
+    out_health: &mut [f64],
+    out_anomalies: &mut [u8],
+)
+    requires {
+        (num_frames * 8 ≤ length readings.now)
+        × (8 ≤ length mean.now)
+        × (8 ≤ length std_dev.now)
+        × (num_frames ≤ length thresholds.now)
+        × (num_frames ≤ length out_health.old)
+        × (num_frames * 8 ≤ length out_anomalies.old)
+    }
+    ensures {
+        (length out_health.new ≡ length out_health.old)
+        × (length out_anomalies.new ≡ length out_anomalies.old)
+    }
+{
+    silent_ear_base::detector_infer_batch_8ch_base(
+        readings,
+        num_frames,
+        mean,
+        std_dev,
+        thresholds,
+        out_health,
+        out_anomalies,
+    );
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_rms_block_8ch_opt(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    silent_ear_opt::rms_block_8ch_opt(frames, num_frames, frame_len, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_rms_scaled_block_8ch_opt(
+    frames: &[f64],
+    num_frames: usize,
+    frame_len: usize,
+    out: &mut [f64],
+)
+    requires {
+        (1 ≤ frame_len)
+        × (num_frames * frame_len * 8 ≤ length frames.now)
+        × (num_frames * 8 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    silent_ear_opt::rms_scaled_block_8ch_opt(frames, num_frames, frame_len, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_detector_train_8ch_opt(
+    flat_data: &[f64],
+    num_samples: usize,
+    out_mean: &mut [f64],
+    out_std: &mut [f64],
+)
+    requires {
+        (1 ≤ num_samples)
+        × (num_samples * 8 ≤ length flat_data.now)
+        × (8 ≤ length out_mean.old)
+        × (8 ≤ length out_std.old)
+    }
+    ensures {
+        (length out_mean.new ≡ length out_mean.old)
+        × (length out_std.new ≡ length out_std.old)
+    }
+{
+    silent_ear_opt::detector_train_8ch_opt(flat_data, num_samples, out_mean, out_std);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn se_rattle_detector_infer_batch_8ch_opt(
+    readings: &[f64],
+    num_frames: usize,
+    mean: &[f64],
+    std_dev: &[f64],
+    thresholds: &[f64],
+    out_health: &mut [f64],
+    out_anomalies: &mut [u8],
+)
+    requires {
+        (num_frames * 8 ≤ length readings.now)
+        × (8 ≤ length mean.now)
+        × (8 ≤ length std_dev.now)
+        × (num_frames ≤ length thresholds.now)
+        × (num_frames ≤ length out_health.old)
+        × (num_frames * 8 ≤ length out_anomalies.old)
+    }
+    ensures {
+        (length out_health.new ≡ length out_health.old)
+        × (length out_anomalies.new ≡ length out_anomalies.old)
+    }
+{
+    silent_ear_opt::detector_infer_batch_8ch_opt(
+        readings,
+        num_frames,
+        mean,
+        std_dev,
+        thresholds,
+        out_health,
+        out_anomalies,
+    );
+}
